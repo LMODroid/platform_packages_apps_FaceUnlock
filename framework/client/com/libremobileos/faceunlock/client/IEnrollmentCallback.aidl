@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2023 LibreMobileOS Foundation
+ * Copyright (C) 2026 The LibreMobileOS Foundation
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -16,8 +16,9 @@
 
 package com.libremobileos.faceunlock.client;
 
-interface IFaceUnlockManager {
-    void enrollResult(int remaining);
-    void error(int error);
-    void finishEnroll(String encodedFaces, in byte[] token);
+oneway interface IEnrollmentCallback {
+    void onProgress(int remaining);
+
+    /** The scanned face in FaceDataEncoder format. */
+    void onFinished(String faces);
 }

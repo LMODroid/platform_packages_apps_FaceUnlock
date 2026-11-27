@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2023 LibreMobileOS Foundation
+ * Copyright (C) 2026 The LibreMobileOS Foundation
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -16,18 +16,14 @@
 
 package com.libremobileos.faceunlock.client;
 
-oneway interface IFaceHalServiceCallback {
-    void onEnrollResult(long deviceId, int faceId, int userId, int remaining);
+oneway interface IAuthenticationCallback {
+    /**
+     * One processed camera frame. acquiredInfo is an
+     * android.hardware.biometrics.face.AcquiredInfo value; recognized is only set
+     * with AcquiredInfo.GOOD.
+     */
+    void onFrame(byte acquiredInfo, boolean recognized);
 
-    void onAuthenticated(long deviceId, int faceId, int userId, in byte[] token);
-
-    void onAcquired(long deviceId, int userId, int acquiredInfo, int vendorCode);
-
-    void onError(long deviceId, int userId, int error, int vendorCode);
-
-    void onRemoved(long deviceId, in int[] faceIds, int userId);
-
-    void onEnumerate(long deviceId, in int[] faceIds, int userId);
-
-    void onLockoutChanged(long duration);
+    /** An android.hardware.biometrics.face.Error value; ends the operation. */
+    void onError(byte error);
 }

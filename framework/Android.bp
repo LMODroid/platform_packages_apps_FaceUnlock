@@ -1,32 +1,10 @@
-aidl_interface {
-    name: "LMOFaceClient_aidl",
-    srcs: [
-        "client/**/*.aidl",
-    ],
-    local_include_dir: "client",
-    unstable: true,
-    owner: "libremobileos",
-    backend: {
-        java: {
-            enabled: true,
-            platform_apis: true,
-        },
-        cpp: {
-            enabled: true,
-        },
-        ndk: {
-            enabled: false,
-        },
-    },
-}
-
 java_library_static {
     name: "LMOFaceClient",
     platform_apis: true,
-    srcs: ["client/**/*.java"],
-    static_libs: [
-        "LMOFaceClient_aidl-java",
-    ],
+    srcs: ["client/**/*.aidl"],
+    aidl: {
+        local_include_dirs: ["client"],
+    },
 }
 
 java_library_static {
@@ -35,7 +13,5 @@ java_library_static {
     srcs: ["server/**/*.java"],
     static_libs: [
         "LMOFaceClient",
-        "YifanFaceShared",
-        "android.hardware.biometrics.face-V1.0-java",
     ],
 }

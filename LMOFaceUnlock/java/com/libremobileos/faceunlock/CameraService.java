@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package com.libremobileos.faceunlock.server;
+package com.libremobileos.faceunlock;
 
 import android.annotation.NonNull;
 import android.content.Context;
@@ -35,7 +35,6 @@ import android.os.HandlerThread;
 import android.text.TextUtils;
 import android.util.Log;
 import android.util.Size;
-import android.view.Display;
 import android.view.OrientationEventListener;
 
 import com.libremobileos.yifan.face.ImageUtils;
@@ -48,8 +47,8 @@ import java.util.List;
 
 public class CameraService implements ImageReader.OnImageAvailableListener {
 
-    private static final String TAG = "Camera2Service";
-    private static final boolean DEBUG = FaceUnlockServer.DEBUG;
+    private static final String TAG = "FaceUnlockCamera";
+    private static final boolean DEBUG = FaceRecognitionService.DEBUG;
 
     /**
      * The camera preview size will be chosen to be the smallest frame by pixel size capable of
@@ -70,6 +69,8 @@ public class CameraService implements ImageReader.OnImageAvailableListener {
     private Bitmap rgbFrameBitmap = null;
     private Size previewSize = null;
     private Size rotatedSize = null;
+    private boolean cameraRequested = false;
+    private int cameraGeneration = 0;
     private final Context mContext;
     private final CameraCallback mCallback;
 
@@ -88,6 +89,8 @@ public class CameraService implements ImageReader.OnImageAvailableListener {
         void processImage(Size previewSize, Size rotatedSize, Bitmap rgbBitmap, int rotation);
 
         void stop();
+
+        void onCameraError();
     }
 
     public CameraService(Context context, CameraCallback callback) {
@@ -142,28 +145,43 @@ public class CameraService implements ImageReader.OnImageAvailableListener {
         );
     }
 
-    private final CameraDevice.StateCallback stateCallback =
-            new CameraDevice.StateCallback() {
-                @Override
-                public void onOpened(CameraDevice camera) {
-                    // This is called when the camera is open
-                    if (DEBUG) Log.d(TAG, "onOpened");
-                    cameraDevice = camera;
-                    createCameraPreview();
+    // Callbacks of an earlier open (closed or replaced since) only close their camera.
+    private CameraDevice.StateCallback newStateCallback(int generation) {
+        return new CameraDevice.StateCallback() {
+            @Override
+            public void onOpened(CameraDevice camera) {
+                if (DEBUG) Log.d(TAG, "onOpened");
+                if (generation != cameraGeneration) {
+                    camera.close();
+                    return;
                 }
+                cameraDevice = camera;
+                createCameraPreview();
+            }
 
-                @Override
-                public void onDisconnected(CameraDevice camera) {
-                    if (DEBUG) Log.d(TAG, "onDisconnected");
-                    stopBackgroundThread();
-                }
+            @Override
+            public void onDisconnected(CameraDevice camera) {
+                if (DEBUG) Log.d(TAG, "onDisconnected");
+                onCameraLost(camera, generation);
+            }
 
-                @Override
-                public void onError(CameraDevice camera, int error) {
-                    Log.w(TAG, "onError error=" + error);
-                    stopBackgroundThread();
-                }
-            };
+            @Override
+            public void onError(CameraDevice camera, int error) {
+                Log.w(TAG, "onError error=" + error);
+                onCameraLost(camera, generation);
+            }
+        };
+    }
+
+    private void onCameraLost(CameraDevice camera, int generation) {
+        camera.close();
+        if (generation == cameraGeneration) onCameraFailed();
+    }
+
+    private void onCameraFailed() {
+        closeCamera();
+        mCallback.onCameraError();
+    }
 
     public void startBackgroundThread() {
         if (DEBUG) Log.d(TAG, "startBackgroundThread");
@@ -180,7 +198,7 @@ public class CameraService implements ImageReader.OnImageAvailableListener {
         try {
             mBackgroundThread.join();
         } catch (InterruptedException e) {
-            e.printStackTrace();
+            Log.w(TAG, "Interrupted while stopping", e);
         }
         mBackgroundThread = null;
         mBackgroundHandler = null;
@@ -188,10 +206,11 @@ public class CameraService implements ImageReader.OnImageAvailableListener {
 
     private void createCameraPreview() {
         if (DEBUG) Log.d(TAG, "createCameraPreview");
+        final int generation = cameraGeneration;
         try {
             if (previewSize == null) {
                 Log.e(TAG, "previewSize == null, should not happen, possibly race condition?");
-                stopBackgroundThread();
+                onCameraFailed();
                 return;
             }
 
@@ -214,7 +233,7 @@ public class CameraService implements ImageReader.OnImageAvailableListener {
                         public void onConfigured(
                                 @NonNull CameraCaptureSession cameraCaptureSession) {
                             // The camera is already closed
-                            if (null == cameraDevice) {
+                            if (generation != cameraGeneration) {
                                 return;
                             }
                             // When the session is ready, we start displaying the preview.
@@ -238,11 +257,15 @@ public class CameraService implements ImageReader.OnImageAvailableListener {
 
                         @Override
                         public void onConfigureFailed(
-                                @NonNull CameraCaptureSession cameraCaptureSession) {}
+                                @NonNull CameraCaptureSession cameraCaptureSession) {
+                            Log.e(TAG, "Can't configure the capture session");
+                            if (generation == cameraGeneration) onCameraFailed();
+                        }
                     },
-                    null);
-        } catch (CameraAccessException e) {
-            e.printStackTrace();
+                    mBackgroundHandler);
+        } catch (CameraAccessException | IllegalStateException e) {
+            Log.e(TAG, "Can't start the preview", e);
+            onCameraFailed();
         }
     }
 
@@ -309,14 +332,15 @@ public class CameraService implements ImageReader.OnImageAvailableListener {
 
     public void openCamera() {
         if (DEBUG) Log.d(TAG, "openCamera");
-        if (null != cameraDevice) {
-            Log.e(TAG, "camera already open");
-            return;
-        }
-        // Enable orientation listener
-        orientationListener.enable();
         mBackgroundHandler.post(
                 () -> {
+                    if (cameraRequested) {
+                        if (DEBUG) Log.d(TAG, "camera already open");
+                        return;
+                    }
+                    cameraRequested = true;
+                    final int generation = ++cameraGeneration;
+                    orientationListener.enable();
                     CameraManager manager =
                             (CameraManager) mContext.getSystemService(Context.CAMERA_SERVICE);
                     try {
@@ -359,19 +383,25 @@ public class CameraService implements ImageReader.OnImageAvailableListener {
                                         Bitmap.Config.ARGB_8888);
 
                         setupFaceRecognizer();
-                        manager.openCamera(cameraId, stateCallback, mBackgroundHandler);
-                    } catch (CameraAccessException | SecurityException e) {
-                        e.printStackTrace();
+                        manager.openCamera(cameraId, newStateCallback(generation), mBackgroundHandler);
+                    } catch (CameraAccessException | SecurityException
+                            | IllegalArgumentException | IndexOutOfBoundsException e) {
+                        Log.e(TAG, "Can't open the camera", e);
+                        onCameraFailed();
                     }
                 });
     }
 
-    public boolean isOpen() {
-        return cameraDevice != null;
+    /** Closes the camera on its thread, after the frame being processed. */
+    public void stopCamera() {
+        final Handler handler = mBackgroundHandler;
+        if (handler != null) handler.post(this::closeCamera);
     }
 
     public void closeCamera() {
         if (DEBUG) Log.d(TAG, "closeCamera");
+        cameraRequested = false;
+        cameraGeneration++;
         previewSize = null;
         if (null != previewReader) {
             previewReader.close();

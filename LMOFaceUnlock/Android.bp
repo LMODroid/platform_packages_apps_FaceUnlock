@@ -14,7 +14,6 @@ android_app {
         "androidx.cardview_cardview",
         "YifanFaceShared",
         "LMOFaceClient",
-        "android.hardware.biometrics.face-V1.0-java",
     ],
     required: [
         "LMOFaceUnlockSettingsOverlay",

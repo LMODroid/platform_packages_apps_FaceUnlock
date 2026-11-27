@@ -28,6 +28,10 @@
 			android:taskAffinity=""
 			android:theme="@style/Theme.FaceUnlock.NoActionBar"
 			android:exported="false" />
+		<service
+			android:name=".FaceRecognitionService"
+			android:permission="android.permission.USE_BIOMETRIC_INTERNAL"
+			android:exported="false" />
 	</application>
 
 </manifest>

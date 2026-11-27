@@ -16,8 +16,6 @@
 
 package com.libremobileos.faceunlock;
 
-import static com.libremobileos.faceunlock.client.FaceUnlockManager.SERVICE_NAME;
-
 import android.annotation.SuppressLint;
 import android.content.ComponentName;
 import android.content.Context;
@@ -29,9 +27,8 @@ import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.HandlerThread;
-import android.os.IBinder;
 import android.os.RemoteException;
-import android.os.ServiceManager;
+import android.util.Log;
 import android.util.Pair;
 import android.util.Size;
 import android.widget.FrameLayout;
@@ -39,7 +36,7 @@ import android.widget.TextView;
 
 import androidx.annotation.Nullable;
 
-import com.libremobileos.faceunlock.client.IFaceUnlockManager;
+import com.libremobileos.faceunlock.client.IEnrollmentCallback;
 import com.libremobileos.yifan.face.FaceDataEncoder;
 import com.libremobileos.yifan.face.FaceDetector;
 import com.libremobileos.yifan.face.FaceFinder;
@@ -49,6 +46,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class ScanActivity extends CameraActivity {
+    private static final String TAG = "FaceUnlockScan";
 
     private Handler mBackgroundHandler;
     private HandlerThread mBackgroundThread;
@@ -61,7 +59,10 @@ public class ScanActivity extends CameraActivity {
     private final List<FaceScanner.Face> faces = new ArrayList<>();
     private TextView subText;
 
-    private IFaceUnlockManager faceUnlockManager;
+    // The HAL's side of the enrollment started below; set on the main thread.
+    private IEnrollmentCallback mEnrollment;
+    private String mScannedFace;
+    private boolean mEnrolled;
     protected byte[] mToken;
     protected int mUserId;
     protected int mSensorId;
@@ -91,9 +92,6 @@ public class ScanActivity extends CameraActivity {
         subText.setText(R.string.scan_face_now);
         findViewById(R.id.button).setOnClickListener(v -> finish());
 
-        IBinder b = ServiceManager.getService(SERVICE_NAME);
-        faceUnlockManager = IFaceUnlockManager.Stub.asInterface(b);
-
         mToken = getIntent().getByteArrayExtra(EXTRA_KEY_CHALLENGE_TOKEN);
         mChallenge = getIntent().getLongExtra(EXTRA_KEY_CHALLENGE, -1L);
         mSensorId = getIntent().getIntExtra(EXTRA_KEY_SENSOR_ID, -1);
@@ -117,6 +115,8 @@ public class ScanActivity extends CameraActivity {
                 disabledFeaturesArr[i] = disabledFeatures.get(i);
             }
             mEnrollmentCancel = new CancellationSignal();
+            FaceRecognitionService.setEnrollmentListener(
+                    callback -> runOnUiThread(() -> onEnrollmentStarted(callback)));
             FaceManager faceManager = getFaceManagerOrNull(this);
             assert faceManager != null;
             faceManager.enroll(
@@ -137,31 +137,75 @@ public class ScanActivity extends CameraActivity {
             new FaceManager.EnrollmentCallback() {
 
                 @Override
-                public void onEnrollmentProgress(int remaining) {}
+                public void onEnrollmentProgress(int remaining) {
+                    if (remaining == 0 && !mEnrolled) {
+                        mEnrolled = true;
+                        showEnrollFinish();
+                    }
+                }
 
                 @Override
                 public void onEnrollmentHelp(int helpMsgId, CharSequence helpString) {}
 
                 @Override
-                public void onEnrollmentError(int errMsgId, CharSequence errString) {}
+                public void onEnrollmentError(int errMsgId, CharSequence errString) {
+                    Log.w(TAG, "Enrollment failed: " + errMsgId + " " + errString);
+                    finish();
+                }
             };
+
+    private void onEnrollmentStarted(IEnrollmentCallback callback) {
+        mEnrollment = callback;
+        reportScans();
+    }
+
+    private void reportScans() {
+        if (mEnrollment == null) return;
+        try {
+            if (mScannedFace != null) {
+                mEnrollment.onFinished(mScannedFace);
+            } else if (!faces.isEmpty()) {
+                mEnrollment.onProgress(10 - faces.size());
+            }
+        } catch (RemoteException e) {
+            Log.e(TAG, "Can't reach the face HAL", e);
+        }
+    }
+
+    private void showEnrollFinish() {
+        final Intent intent = new Intent();
+        ComponentName componentName =
+                ComponentName.unflattenFromString(
+                        "com.android.settings/com.android.settings.biometrics.face.FaceEnrollFinish");
+        intent.setComponent(componentName);
+        intent.addFlags(
+                Intent.FLAG_ACTIVITY_FORWARD_RESULT
+                        | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        intent.putExtra(EXTRA_KEY_CHALLENGE_TOKEN, mToken);
+        intent.putExtra(EXTRA_KEY_SENSOR_ID, mSensorId);
+        intent.putExtra(EXTRA_KEY_CHALLENGE, mChallenge);
+        intent.putExtra(EXTRA_FROM_SETTINGS_SUMMARY, mFromSettingsSummary);
+        if (mUserId != 0) {
+            intent.putExtra(EXTRA_USER_ID, mUserId);
+        }
+        startActivity(intent);
+        finish();
+    }
 
     @Override
     protected void onPause() {
         mBackgroundThread.quitSafely();
-        if (faces.size() < 10) {
-            try {
-                faceUnlockManager.error(BiometricFaceConstants.FACE_ERROR_USER_CANCELED);
-            } catch (RemoteException e) {
-                e.printStackTrace();
-            }
+        if (!mEnrolled && mEnrollmentCancel != null) {
+            mEnrollmentCancel.cancel();
         }
+        FaceRecognitionService.setEnrollmentListener(null);
         try {
             mBackgroundThread.join();
             mBackgroundThread = null;
             mBackgroundHandler = null;
         } catch (InterruptedException e) {
-            e.printStackTrace();
+            Log.w(TAG, "Interrupted while stopping", e);
         }
         super.onPause();
         finish();
@@ -230,48 +274,14 @@ public class ScanActivity extends CameraActivity {
                         }
                         faces.add(face.second);
                         overlayView.setPercentage(faces.size() * 10);
-                    }
-
-                    if (faces.size() == 10) {
-                        String encodedFaces =
-                                FaceDataEncoder.encode(
-                                        faces.stream()
-                                                .map(FaceScanner.Face::getExtra)
-                                                .toArray(float[][]::new));
-                        if (mToken != null) {
-                            try {
-                                faceUnlockManager.finishEnroll(encodedFaces, mToken);
-                                final Intent intent = new Intent();
-                                ComponentName componentName =
-                                        ComponentName.unflattenFromString(
-                                                "com.android.settings/com.android.settings.biometrics.face.FaceEnrollFinish");
-                                intent.setComponent(componentName);
-                                intent.addFlags(
-                                        Intent.FLAG_ACTIVITY_FORWARD_RESULT
-                                                | Intent.FLAG_ACTIVITY_CLEAR_TOP
-                                                | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-                                intent.putExtra(EXTRA_KEY_CHALLENGE_TOKEN, mToken);
-                                intent.putExtra(EXTRA_KEY_SENSOR_ID, mSensorId);
-                                intent.putExtra(EXTRA_KEY_CHALLENGE, mChallenge);
-                                intent.putExtra(EXTRA_FROM_SETTINGS_SUMMARY, mFromSettingsSummary);
-                                if (mUserId != 0) {
-                                    intent.putExtra(EXTRA_USER_ID, mUserId);
-                                }
-                                startActivity(intent);
-
-                                finish();
-                            } catch (RemoteException e) {
-                                e.printStackTrace();
-                            }
+                        if (faces.size() == 10) {
+                            mScannedFace =
+                                    FaceDataEncoder.encode(
+                                            faces.stream()
+                                                    .map(FaceScanner.Face::getExtra)
+                                                    .toArray(float[][]::new));
                         }
-                    } else {
-                        if (mToken != null) {
-                            try {
-                                faceUnlockManager.enrollResult(10 - faces.size());
-                            } catch (RemoteException e) {
-                                e.printStackTrace();
-                            }
-                        }
+                        reportScans();
                     }
 
                     // Clean up
