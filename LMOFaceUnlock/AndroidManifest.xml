@@ -26,7 +26,7 @@
 			android:screenOrientation="portrait"
 			android:excludeFromRecents="true"
 			android:taskAffinity=""
-			android:theme="@style/Theme.FaceUnlock.NoActionBar"
+			android:theme="@style/Theme.FaceUnlock"
 			android:exported="false" />
 		<service
 			android:name=".FaceRecognitionService"

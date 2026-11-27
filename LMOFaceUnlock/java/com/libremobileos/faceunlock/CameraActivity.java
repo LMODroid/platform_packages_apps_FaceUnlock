@@ -71,6 +71,7 @@ public abstract class CameraActivity extends Activity
     private Handler mBackgroundHandler;
     private HandlerThread mBackgroundThread;
     private CameraDevice cameraDevice;
+    private volatile boolean cameraWanted;
     private CameraCaptureSession cameraCaptureSessions;
     private CaptureRequest captureRequest;
     private CaptureRequest.Builder captureRequestBuilder;
@@ -127,21 +128,25 @@ public abstract class CameraActivity extends Activity
             new CameraDevice.StateCallback() {
                 @Override
                 public void onOpened(CameraDevice camera) {
-                    // This is called when the camera is open
-                    Log.e(TAG, "onOpened");
+                    // Closed, or the preview hidden, while it was opening.
+                    if (!cameraWanted || previewView.getSurfaceTexture() == null) {
+                        camera.close();
+                        return;
+                    }
                     cameraDevice = camera;
                     createCameraPreview();
                 }
 
                 @Override
                 public void onDisconnected(CameraDevice camera) {
-                    cameraDevice.close();
+                    camera.close();
+                    if (cameraDevice == camera) cameraDevice = null;
                 }
 
                 @Override
                 public void onError(CameraDevice camera, int error) {
-                    cameraDevice.close();
-                    cameraDevice = null;
+                    camera.close();
+                    if (cameraDevice == camera) cameraDevice = null;
                 }
             };
 
@@ -369,13 +374,15 @@ public abstract class CameraActivity extends Activity
             }
 
             setupFaceRecognizer(new Size(width, height));
+            cameraWanted = true;
             manager.openCamera(cameraId, stateCallback, mBackgroundHandler);
         } catch (CameraAccessException | SecurityException e) {
             e.printStackTrace();
         }
     }
 
-    private void closeCamera() {
+    protected void closeCamera() {
+        cameraWanted = false;
         if (null != cameraDevice) {
             cameraDevice.close();
             cameraDevice = null;

@@ -18,16 +18,20 @@ package com.libremobileos.faceunlock;
 
 import android.content.Context;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.RectF;
 import android.util.AttributeSet;
 import android.view.View;
 
 import androidx.annotation.Nullable;
 
 public class CircleOverlayView extends View {
-    private Paint paint, paint2;
-    private int viewWidth, viewHeight, percentage = 0;
+    private static final int TRACK_ALPHA = 0x40;
+
+    private final Paint mTrackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint mProgressPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF mBounds = new RectF();
+    private int percentage = 0;
 
     public CircleOverlayView(Context context) {
         this(context, null);
@@ -44,32 +48,31 @@ public class CircleOverlayView extends View {
     public CircleOverlayView(
             Context context, @Nullable AttributeSet attrs, int defStyleAttr, int defStyleRes) {
         super(context, attrs, defStyleAttr, defStyleRes);
+        final int accent = context.getColor(R.color.accent);
+        final float stroke = 6 * getResources().getDisplayMetrics().density;
+        for (Paint paint : new Paint[] {mTrackPaint, mProgressPaint}) {
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(stroke);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setColor(accent);
+        }
+        mTrackPaint.setAlpha(TRACK_ALPHA);
     }
 
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        if (paint == null) {
-            paint = new Paint();
-            paint.setStrokeWidth(50f);
-            paint.setColor(Color.DKGRAY);
-            paint.setStyle(Paint.Style.STROKE);
+        canvas.drawArc(mBounds, -90, 360, false, mTrackPaint);
+        if (percentage > 0) {
+            canvas.drawArc(mBounds, -90, percentage * 3.6f, false, mProgressPaint);
         }
-        if (paint2 == null) {
-            paint2 = new Paint();
-            paint2.setStrokeWidth(50f);
-            paint2.setColor(Color.LTGRAY);
-            paint2.setStyle(Paint.Style.STROKE);
-        }
-        canvas.drawArc(0, 0, viewWidth, viewHeight, -90, 360, false, paint);
-        canvas.drawArc(0, 0, viewWidth, viewHeight, -90, percentage * 3.6f, false, paint2);
     }
 
     @Override
     protected void onSizeChanged(int w, int h, int oldWidth, int oldHeight) {
         super.onSizeChanged(w, h, oldWidth, oldHeight);
-        viewWidth = w;
-        viewHeight = h;
+        final float inset = mTrackPaint.getStrokeWidth() / 2;
+        mBounds.set(inset, inset, w - inset, h - inset);
     }
 
     public void setPercentage(int percentage) {

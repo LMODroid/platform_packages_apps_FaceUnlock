@@ -17,25 +17,29 @@
 package com.libremobileos.faceunlock;
 
 import android.annotation.SuppressLint;
-import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.hardware.biometrics.BiometricFaceConstants;
 import android.hardware.face.FaceManager;
 import android.os.Bundle;
 import android.os.CancellationSignal;
-import android.os.Handler;
-import android.os.HandlerThread;
 import android.os.RemoteException;
+import android.os.UserHandle;
 import android.util.Log;
 import android.util.Pair;
 import android.util.Size;
-import android.widget.FrameLayout;
+import android.view.View;
 import android.widget.TextView;
 
 import androidx.annotation.Nullable;
 
+import com.google.android.material.button.MaterialButton;
+import com.google.android.setupcompat.template.FooterBarMixin;
+import com.google.android.setupcompat.template.FooterButton;
+import com.google.android.setupdesign.GlifLayout;
+import com.google.android.setupdesign.util.ThemeHelper;
 import com.libremobileos.faceunlock.client.IEnrollmentCallback;
 import com.libremobileos.yifan.face.FaceDataEncoder;
 import com.libremobileos.yifan.face.FaceDetector;
@@ -48,8 +52,6 @@ import java.util.List;
 public class ScanActivity extends CameraActivity {
     private static final String TAG = "FaceUnlockScan";
 
-    private Handler mBackgroundHandler;
-    private HandlerThread mBackgroundThread;
     // AI-based detector
     private FaceFinder faceRecognizer;
     // Simple view allowing us to draw a circle over the Preview
@@ -58,6 +60,8 @@ public class ScanActivity extends CameraActivity {
     private long lastAdd;
     private final List<FaceScanner.Face> faces = new ArrayList<>();
     private TextView subText;
+    private GlifLayout mLayout;
+    private FooterBarMixin mFooter;
 
     // The HAL's side of the enrollment started below; set on the main thread.
     private IEnrollmentCallback mEnrollment;
@@ -65,42 +69,41 @@ public class ScanActivity extends CameraActivity {
     private boolean mEnrolled;
     protected byte[] mToken;
     protected int mUserId;
-    protected int mSensorId;
-    protected long mChallenge;
-    protected boolean mFromSettingsSummary;
 
     protected CancellationSignal mEnrollmentCancel;
 
+    // Settings' BiometricEnrollBase.RESULT_FINISHED: ends the enrollment flow.
+    private static final int RESULT_FINISHED = RESULT_FIRST_USER;
+
     public static final String EXTRA_KEY_CHALLENGE_TOKEN = "hw_auth_token";
-    public static final String EXTRA_FROM_SETTINGS_SUMMARY = "from_settings_summary";
-    public static final String EXTRA_KEY_SENSOR_ID = "sensor_id";
-    public static final String EXTRA_KEY_CHALLENGE = "challenge";
-    public static final String EXTRA_USER_ID = "user_id";
     public static final String EXTRA_KEY_REQUIRE_VISION = "accessibility_vision";
     public static final String EXTRA_KEY_REQUIRE_DIVERSITY = "accessibility_diversity";
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
-        // Initialize basic views
         super.onCreate(savedInstanceState);
+        ThemeHelper.trySetDynamicColor(this);
+        if (ThemeHelper.shouldApplyGlifExpressiveStyle(getApplicationContext())) {
+            ThemeHelper.trySetSuwTheme(this);
+        }
         setContentView(R.layout.activity_enroll);
-        FrameLayout f = findViewById(R.id.frameLayout);
-        getLayoutInflater().inflate(R.layout.enroll_main, f);
-        connectToCam(f.findViewById(R.id.viewFinder));
-        overlayView = f.findViewById(R.id.overlay);
-        subText = f.findViewById(R.id.textView);
-        subText.setText(R.string.scan_face_now);
-        findViewById(R.id.button).setOnClickListener(v -> finish());
+        connectToCam(findViewById(R.id.viewFinder));
+        overlayView = findViewById(R.id.overlay);
+        subText = findViewById(R.id.status);
+        mLayout = findViewById(R.id.setup_wizard_layout);
+        mFooter = mLayout.getMixin(FooterBarMixin.class);
+        mFooter.setSecondaryButton(
+                new FooterButton.Builder(this)
+                        .setText(R.string.cancel)
+                        .setListener(v -> finish())
+                        .setButtonType(FooterButton.ButtonType.CANCEL)
+                        .setTheme(R.style.SudGlifButton_Secondary)
+                        .build());
+        roundCorners(mFooter.getSecondaryButtonView());
 
         mToken = getIntent().getByteArrayExtra(EXTRA_KEY_CHALLENGE_TOKEN);
-        mChallenge = getIntent().getLongExtra(EXTRA_KEY_CHALLENGE, -1L);
-        mSensorId = getIntent().getIntExtra(EXTRA_KEY_SENSOR_ID, -1);
-        mFromSettingsSummary = getIntent().getBooleanExtra(EXTRA_FROM_SETTINGS_SUMMARY, false);
-        mUserId = getIntent().getIntExtra(EXTRA_USER_ID, 0);
+        mUserId = getIntent().getIntExtra(Intent.EXTRA_USER_ID, UserHandle.myUserId());
 
-        mBackgroundThread = new HandlerThread("AI Background");
-        mBackgroundThread.start();
-        mBackgroundHandler = new Handler(mBackgroundThread.getLooper());
 
         if (mToken != null) {
             ArrayList<Integer> disabledFeatures = new ArrayList<>();
@@ -173,40 +176,48 @@ public class ScanActivity extends CameraActivity {
     }
 
     private void showEnrollFinish() {
-        final Intent intent = new Intent();
-        ComponentName componentName =
-                ComponentName.unflattenFromString(
-                        "com.android.settings/com.android.settings.biometrics.face.FaceEnrollFinish");
-        intent.setComponent(componentName);
-        intent.addFlags(
-                Intent.FLAG_ACTIVITY_FORWARD_RESULT
-                        | Intent.FLAG_ACTIVITY_CLEAR_TOP
-                        | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        intent.putExtra(EXTRA_KEY_CHALLENGE_TOKEN, mToken);
-        intent.putExtra(EXTRA_KEY_SENSOR_ID, mSensorId);
-        intent.putExtra(EXTRA_KEY_CHALLENGE, mChallenge);
-        intent.putExtra(EXTRA_FROM_SETTINGS_SUMMARY, mFromSettingsSummary);
-        if (mUserId != 0) {
-            intent.putExtra(EXTRA_USER_ID, mUserId);
+        setResult(RESULT_FINISHED);
+        closeCamera();
+        mLayout.setHeaderText(R.string.finish_title);
+        mLayout.setDescriptionText(R.string.finish_description);
+        subText.setVisibility(View.GONE);
+        findViewById(R.id.preview).setVisibility(View.GONE);
+        overlayView.setVisibility(View.GONE);
+        findViewById(R.id.done_icon).setVisibility(View.VISIBLE);
+        ((SquareLayout) findViewById(R.id.square)).refit();
+        mFooter.getSecondaryButton().setVisibility(View.GONE);
+        mFooter.setPrimaryButton(
+                new FooterButton.Builder(this)
+                        .setText(R.string.done)
+                        .setListener(v -> finish())
+                        .setButtonType(FooterButton.ButtonType.DONE)
+                        .setTheme(R.style.SudGlifButton_Primary)
+                        .build());
+        final View done = mFooter.getPrimaryButtonView();
+        roundCorners(done);
+        if (done instanceof MaterialButton) {
+            ((MaterialButton) done).setBackgroundTintList(
+                    ColorStateList.valueOf(getColor(R.color.accent)));
+            ((MaterialButton) done).setTextColor(getColor(R.color.on_accent));
+            ((MaterialButton) done).setStrokeWidth(0);
         }
-        startActivity(intent);
-        finish();
+    }
+
+    // Without partner config the expressive footer buttons keep Material's small corners and
+    // no fill.
+    private void roundCorners(View button) {
+        if (button instanceof MaterialButton) {
+            ((MaterialButton) button).setCornerRadius(getResources().getDimensionPixelSize(
+                    R.dimen.sud_glif_expressive_footer_button_radius));
+        }
     }
 
     @Override
     protected void onPause() {
-        mBackgroundThread.quitSafely();
         if (!mEnrolled && mEnrollmentCancel != null) {
             mEnrollmentCancel.cancel();
         }
         FaceRecognitionService.setEnrollmentListener(null);
-        try {
-            mBackgroundThread.join();
-            mBackgroundThread = null;
-            mBackgroundHandler = null;
-        } catch (InterruptedException e) {
-            Log.w(TAG, "Interrupted while stopping", e);
-        }
         super.onPause();
         finish();
     }

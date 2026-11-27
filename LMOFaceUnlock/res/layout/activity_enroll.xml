@@ -1,44 +1,95 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-	xmlns:tools="http://schemas.android.com/tools"
-	android:layout_width="match_parent"
-	android:layout_height="match_parent"
-	android:orientation="vertical"
-	android:gravity="center"
-	tools:context=".ScanActivity">
+<!--
+     Copyright (C) 2026 The LibreMobileOS Foundation
 
-	<ImageView
-		android:id="@+id/imageView"
-		android:layout_width="wrap_content"
-		android:layout_height="wrap_content"
-		android:layout_marginTop="50dp"
-		android:tint="?android:attr/colorAccent"
-		android:src="@drawable/baseline_face_retouching_natural_24"
-		android:contentDescription="@null" />
+     Licensed under the Apache License, Version 2.0 (the "License");
+     you may not use this file except in compliance with the License.
+     You may obtain a copy of the License at
 
-	<TextView
-		android:id="@+id/textView"
-		android:layout_width="wrap_content"
-		android:layout_height="wrap_content"
-		android:text="@string/face_unlock"
-		android:textAppearance="@android:style/TextAppearance.DeviceDefault.Large"
-		android:textColor="?android:attr/colorAccent" />
+          http://www.apache.org/licenses/LICENSE-2.0
 
-	<FrameLayout
-		android:id="@+id/frameLayout"
-		android:layout_weight="1"
-		android:layout_width="match_parent"
-		android:layout_height="0dp"
-		android:layout_margin="30dp" />
+     Unless required by applicable law or agreed to in writing, software
+     distributed under the License is distributed on an "AS IS" BASIS,
+     WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+     See the License for the specific language governing permissions and
+     limitations under the License.
+-->
+<com.google.android.setupdesign.GlifLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/setup_wizard_layout"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:icon="@drawable/ic_lock"
+    app:sucHeaderText="@string/scan_title"
+    app:sudDescriptionText="@string/scan_description">
 
-	<Button
-		android:id="@+id/button"
-		android:layout_width="wrap_content"
-		android:layout_height="wrap_content"
-		android:layout_margin="20dp"
-		android:background="@drawable/btn_bg"
-		android:layout_gravity="start"
-		android:shadowRadius="0"
-		android:textColor="?android:attr/textColorPrimaryInverse"
-		android:text="@string/cancel" />
-</LinearLayout>
+    <LinearLayout
+        style="@style/SudContentFrame"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:gravity="center_horizontal"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp"
+            android:accessibilityLiveRegion="polite"
+            android:gravity="center"
+            android:minLines="2"
+            android:text="@string/scan_face_now"
+            android:textAppearance="?android:attr/textAppearanceMedium"
+            android:textColor="?android:attr/textColorPrimary" />
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+            <com.libremobileos.faceunlock.SquareLayout
+                android:id="@+id/square"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:layout_gravity="center">
+
+                <FrameLayout
+                    android:id="@+id/preview"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:layout_margin="16dp"
+                    android:background="@drawable/preview_circle"
+                    android:clipToOutline="true"
+                    android:outlineProvider="background">
+
+                    <com.libremobileos.yifan.face.AutoFitTextureView
+                        android:id="@+id/viewFinder"
+                        android:layout_width="400dp"
+                        android:layout_height="400dp"
+                        android:layout_gravity="center" />
+
+                </FrameLayout>
+
+                <ImageView
+                    android:id="@+id/done_icon"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:contentDescription="@null"
+                    android:src="@drawable/finish_illustration"
+                    android:visibility="gone" />
+
+                <com.libremobileos.faceunlock.CircleOverlayView
+                    android:id="@+id/overlay"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent" />
+
+            </com.libremobileos.faceunlock.SquareLayout>
+
+        </FrameLayout>
+
+    </LinearLayout>
+
+</com.google.android.setupdesign.GlifLayout>
